@@ -458,3 +458,4 @@ p { margin: 0 0 1em; }
 }
 @media (max-width: 560px) { .dial-in span { font-size: .56rem; letter-spacing: .08em; } }
 @media (min-width: 861px) and (max-width: 1280px) { .stage-layer > * { max-width: 440px; } .stage-hero .trust { gap: 8px 18px; } }
+@media (max-width: 860px) { .stage-hero .row { display: none; } .stage-hero .lead { margin-bottom: 0; } }

@@ -115,8 +115,10 @@ export async function start(stage) {
   composer.addPass(new OutputPass());
 
   let W = 1, H = 1, mobile = false;
+  const T = { hero: 0, explain: 0, done: 0 }, HDR = 70;   // phone: top edge (px) of each text block
+  const measure = () => { const pt = pin.getBoundingClientRect().top; for (const k in T) { const el = layers[k], vis = el.style.visibility; el.style.visibility = 'hidden'; T[k] = el.getBoundingClientRect().top - pt - (parseFloat(el.style.translate?.split(' ')[1]) || 0); el.style.visibility = vis; } };
   const resize = () => {
-    W = pin.clientWidth; H = pin.clientHeight; mobile = W < 860;
+    W = pin.clientWidth; H = pin.clientHeight; mobile = W < 860; measure();
     renderer.setSize(W, H, false); composer.setSize(W, H); bloom.setSize(W, H);
     camera.aspect = W / H; camera.fov = mobile ? 40 : 30; camera.updateProjectionMatrix();
   };
@@ -167,9 +169,19 @@ export async function start(stage) {
     washer.rotation.y = lerp(washer.rotation.y, baseRot + mx * (.22 - exE * .14) + Math.sin(t * .4) * .03, k);
     washer.rotation.x = lerp(washer.rotation.x, .06 + my * .06, k);
 
-    const dist = lerp(mobile ? (W < 440 ? 13.4 : 12.4) : 6.6, mobile ? 11.6 : 9.4, exE);
-    camera.position.set(0, lerp(.55, 1.2, exE), dist);
-    camera.lookAt(0, mobile ? lerp(W < 440 ? -2.75 : -2.45, -1.05, exE) : lerp(0, .2, exE), 0);
+    if (mobile) {
+      // fit the washer into the free space between the header and the current text block
+      const topPx = lerp(lerp(T.hero, T.explain, smooth(.08, .2, sp)), T.done, smooth(.74, .82, sp));
+      const avail = Math.max(140, topPx - HDR - 12), tanH = Math.tan(camera.fov * Math.PI / 360);
+      const size = lerp(2.05, 3.7, exE);
+      const d = clamp(size * H / (avail * 2 * tanH), 5.5, 18);
+      const ndc = 1 - 2 * (HDR + 6 + avail / 2) / H, ly = -ndc * d * tanH + exE * .25;
+      camera.position.set(0, ly + .45, d); camera.lookAt(0, ly, 0);
+    } else {
+      const dist = lerp(6.6, 9.4, exE);
+      camera.position.set(0, lerp(.55, 1.2, exE), dist);
+      camera.lookAt(0, lerp(0, .2, exE), 0);
+    }
 
     // parts
     spin += dt * (1.2 + exE * 2.5);
