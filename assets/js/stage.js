@@ -9,18 +9,21 @@ import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
 import { Reflector } from 'three/addons/objects/Reflector.js';
 
 // explode direction per part (three.js axes: x right, y up, z towards viewer) + stagger delay
+// clean layered explode (three.js axes: x right, y up, z towards viewer): [dx, dy, dz, start, end]
+// shell first (top, sides, back), then the front peels off layer by layer, drive parts slide back. Nothing crosses anything.
 const EXPLODE = {
-  top: [0, 1.15, 0, 0], control_panel: [0, .8, .9, .05], display: [0, .8, .9, .05], knob: [0, .8, .9, .05], drawer: [0, .8, .9, .05],
-  control_board: [0, 1.35, .25, .1],
-  side_left: [-1.25, 0, 0, 0], side_right: [1.25, 0, 0, 0], back: [0, 0, -1.6, 0],
-  front_panel: [0, 0, 1.25, .02], brand_bar: [0, 0, 1.25, .02], kickplate: [0, -.25, 1.25, .02],
-  door: [1.12, .45, 1.6, .06], door_glass: [1.12, .45, 1.6, .06], door_bowl: [1.12, .45, 1.6, .06],
-  door_seal: [.45, -.55, 1.45, .1], drum: [0, .25, .8, .16], tub: [0, 0, .15, .12], tub_back: [0, 0, -.35, .12],
-  bearing: [0, 0, -.95, .2], pulley: [0, 0, -1.25, .22], belt: [.0, -.15, -1.32, .24], motor: [-.2, -1.0, -.6, .2],
-  drain_pump: [-.5, -.7, .9, .18], drain_hose: [-.6, -.3, .1, .18],
-  damper_left: [-.75, -.55, .1, .14], damper_right: [1.05, -.8, .1, .14],
-  spring_left: [-.6, .75, 0, .14], spring_right: [.6, .75, 0, .14], feet: [0, -.45, 0, .05],
+  top: [0, 1.0, 0, 0, .3], side_left: [-.95, 0, 0, .05, .35], side_right: [.95, 0, 0, .05, .35], back: [0, 0, -1.6, .1, .4],
+  control_panel: [0, .62, .35, .12, .42], display: [0, .62, .35, .12, .42], knob: [0, .62, .35, .12, .42], drawer: [0, .62, .35, .12, .42],
+  control_board: [0, 1.05, -.1, .18, .48],
+  door: [0, 0, 1.95, .2, .55], door_glass: [0, 0, 1.95, .2, .55], door_bowl: [0, 0, 1.95, .2, .55],
+  front_panel: [0, 0, 1.25, .3, .62], brand_bar: [0, 0, 1.25, .3, .62], kickplate: [0, -.08, 1.25, .3, .62],
+  door_seal: [0, 0, .78, .45, .75], drum: [0, 0, .42, .55, .85], tub_back: [0, 0, -.45, .5, .8],
+  bearing: [0, 0, -.85, .55, .85], pulley: [0, 0, -1.05, .58, .88], belt: [0, 0, -1.08, .6, .9], motor: [0, -.18, -1.05, .6, .9],
+  damper_left: [-.35, -.25, 0, .5, .85], damper_right: [.35, -.25, 0, .5, .85],
+  spring_left: [-.25, .45, 0, .5, .85], spring_right: [.25, .45, 0, .5, .85],
+  drain_pump: [-.55, -.15, .15, .55, .9], drain_hose: [-.55, -.15, .15, .55, .9], feet: [0, -.18, 0, .3, .55],
 };
+const XR_TINT = new THREE.Color(0x7a1424);
 const clamp = (v, a = 0, b = 1) => Math.min(b, Math.max(a, v));
 const smooth = (a, b, v) => { const t = clamp((v - a) / (b - a)); return t * t * (3 - 2 * t); };
 const lerp = (a, b, t) => a + (b - a) * t;
@@ -59,7 +62,7 @@ export async function start(stage, onProgress = () => {}) {
   };
   const FLOOR = -.84;
   {   // glossy workshop floor (mirror, dimmed)
-    const mirror = new Reflector(new THREE.PlaneGeometry(30, 30), { textureWidth: Math.min(innerWidth, 1600) * .75, textureHeight: Math.min(innerHeight, 1000) * .75, color: 0x55585e });
+    const mirror = new Reflector(new THREE.PlaneGeometry(30, 30), { textureWidth: Math.min(innerWidth, 1600) * (innerWidth < 860 ? .4 : .75), textureHeight: Math.min(innerHeight, 1000) * (innerWidth < 860 ? .4 : .75), color: 0x55585e });
     mirror.rotation.x = -Math.PI / 2; mirror.position.y = FLOOR - .004; scene.add(mirror);
     const dim = new THREE.Mesh(new THREE.PlaneGeometry(30, 30), new THREE.MeshBasicMaterial({ color: 0x0e0f11, transparent: true, opacity: .93, depthWrite: false }));
     dim.rotation.x = -Math.PI / 2; dim.position.y = FLOOR - .003; scene.add(dim);
@@ -75,15 +78,28 @@ export async function start(stage, onProgress = () => {}) {
   const DUST = 220, dpos = new Float32Array(DUST * 3), dspd = new Float32Array(DUST);
   for (let i = 0; i < DUST; i++) { dpos[i * 3] = (Math.random() - .5) * 6; dpos[i * 3 + 1] = Math.random() * 3.6 - .9; dpos[i * 3 + 2] = (Math.random() - .5) * 4; dspd[i] = .05 + Math.random() * .14; }
   const dgeo = new THREE.BufferGeometry(); dgeo.setAttribute('position', new THREE.BufferAttribute(dpos, 3));
-  const dust = new THREE.Points(dgeo, new THREE.PointsMaterial({ size: .035, map: radial('rgba(255,120,135,1)', 'rgba(255,120,135,0)'), transparent: true, opacity: .75, depthWrite: false, blending: THREE.AdditiveBlending, sizeAttenuation: true }));
+  const starTex = (() => { const c = document.createElement('canvas'); c.width = c.height = 64; const g = c.getContext('2d'); const gr = g.createRadialGradient(32, 32, 0, 32, 32, 32);
+    gr.addColorStop(0, 'rgba(255,236,238,1)'); gr.addColorStop(.18, 'rgba(235,90,108,.95)'); gr.addColorStop(.5, 'rgba(176,33,58,.35)'); gr.addColorStop(1, 'rgba(140,35,51,0)');
+    g.fillStyle = gr; g.fillRect(0, 0, 64, 64); const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; return t; })();   // bright core → deep red edge
+  const dust = new THREE.Points(dgeo, new THREE.PointsMaterial({ size: .045, map: starTex, transparent: true, opacity: .95, depthWrite: false, blending: THREE.AdditiveBlending, sizeAttenuation: true }));
   scene.add(dust);
 
-  // diagnostic scan beam
-  const beamTex = (() => { const c = document.createElement('canvas'); c.width = 4; c.height = 128; const g = c.getContext('2d'); const gr = g.createLinearGradient(0, 0, 0, 128);
-    gr.addColorStop(0, 'rgba(255,90,110,0)'); gr.addColorStop(.5, 'rgba(255,90,110,1)'); gr.addColorStop(1, 'rgba(255,90,110,0)'); g.fillStyle = gr; g.fillRect(0, 0, 4, 128); return new THREE.CanvasTexture(c); })();
-  const beam = new THREE.Mesh(new THREE.PlaneGeometry(1.7, .07), new THREE.MeshBasicMaterial({ map: beamTex, transparent: true, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide }));
-  const beamRing = new THREE.Mesh(new THREE.BoxGeometry(1.26, .003, 1.2), new THREE.MeshBasicMaterial({ color: 0xff4d64, transparent: true, opacity: .9, blending: THREE.AdditiveBlending, depthWrite: false }));
-  const scanner = new THREE.Group(); beam.position.z = .64; scanner.add(beam, beamRing); scene.add(scanner);
+  // diagnostic scan: a thin laser contour hugging the cabinet + a soft glow sleeve above it (nothing sticks out)
+  const CW = 1.24, CD = 1.25, RED = 0xb0213a;
+  const lineMat = new THREE.MeshBasicMaterial({ color: RED, transparent: true, depthWrite: false, toneMapped: false });
+  const scanner = new THREE.Group();
+  for (const [w, d, x, z] of [[CW, .008, 0, CD / 2], [CW, .008, 0, -CD / 2], [.008, CD, CW / 2, 0], [.008, CD, -CW / 2, 0]]) {
+    const seg = new THREE.Mesh(new THREE.BoxGeometry(w, .006, d), lineMat); seg.position.set(x, 0, z); scanner.add(seg);
+  }
+  const sleeveTex = (() => { const c = document.createElement('canvas'); c.width = 4; c.height = 128; const g = c.getContext('2d'); const gr = g.createLinearGradient(0, 128, 0, 0);
+    gr.addColorStop(0, 'rgba(176,33,58,.55)'); gr.addColorStop(.25, 'rgba(140,35,51,.18)'); gr.addColorStop(1, 'rgba(140,35,51,0)'); g.fillStyle = gr; g.fillRect(0, 0, 4, 128);
+    const tx = new THREE.CanvasTexture(c); tx.colorSpace = THREE.SRGBColorSpace; return tx; })();
+  const sleeveMat = new THREE.MeshBasicMaterial({ map: sleeveTex, transparent: true, depthWrite: false, side: THREE.DoubleSide, toneMapped: false });
+  const SH = .22;
+  for (const [w, x, z, ry] of [[CW, 0, CD / 2, 0], [CW, 0, -CD / 2, 0], [CD, CW / 2, 0, Math.PI / 2], [CD, -CW / 2, 0, Math.PI / 2]]) {
+    const pl = new THREE.Mesh(new THREE.PlaneGeometry(w, SH), sleeveMat); pl.position.set(x, -SH / 2, z); pl.rotation.x = Math.PI; pl.rotation.y = ry; scanner.add(pl);
+  }
+  scene.add(scanner);
 
   // washer
   const gltf = await new GLTFLoader().loadAsync(new URL('../models/washer.glb', import.meta.url).href, (e) => { if (e.total) onProgress(.9 * e.loaded / e.total); });
@@ -94,23 +110,41 @@ export async function start(stage, onProgress = () => {}) {
     const m = o.material, n = m.name;
     if (n === 'Glass') { Object.assign(m, { transparent: true, opacity: .28, depthWrite: false, roughness: .05, side: THREE.DoubleSide, envMapIntensity: .45 }); m.color.set(0x1a1d22); }
     if (n === 'Drum') Object.assign(m, { alphaTest: .5, side: THREE.DoubleSide, transparent: false });
-    if (n === 'Burgundy') { m.emissive = new THREE.Color(0xc43b50); m.emissiveIntensity = 2.2; }
+    if (n === 'Burgundy') { m.color.set(0xd9dee5); m.emissive = new THREE.Color(0xdfe4ea); m.emissiveIntensity = 1.6; m.metalness = .6; m.roughness = .25; }   // display + bar: silver glow, like the chrome ring
     if (n === 'Stainless' || n === 'Chrome' || n === 'Alu') m.envMapIntensity = 1.3;
     if (n === 'Gloss') { m.envMapIntensity = 1.6; }
   });
   gltf.scene.children.forEach((o) => {
-    const ex = EXPLODE[o.name] || [0, 0, 0, 0];
+    const ex = EXPLODE[o.name] || [0, 0, 0, 0, 1];
     const box = new THREE.Box3().setFromObject(o);
-    parts.push({ o, name: o.name, base: o.position.clone(), q0: o.quaternion.clone(), dir: new THREE.Vector3(ex[0], ex[1], ex[2]), delay: ex[3], centre: box.getCenter(new THREE.Vector3()).sub(o.position) });
+    parts.push({ o, name: o.name, base: o.position.clone(), q0: o.quaternion.clone(), dir: new THREE.Vector3(ex[0], ex[1], ex[2]), t0: ex[3], t1: ex[4], centre: box.getCenter(new THREE.Vector3()).sub(o.position) });
   });
   const byName = Object.fromEntries(parts.map((p) => [p.name, p]));
   // burgundy glow inside the drum, seen through the door glass
   const core = new THREE.PointLight(0xc43b50, 3, 1.6); byName.drum?.o.add(core);
 
+  // X-ray scan: the steel shell is cut away below the laser, internals glow as deep-red outlines
+  renderer.localClippingEnabled = true;
+  const inner = new Set();
+  const SHELL = new Set(['top', 'side_left', 'side_right', 'back', 'front_panel', 'brand_bar', 'kickplate', 'control_panel', 'display', 'knob', 'drawer', 'door', 'door_glass', 'door_bowl']);
+  const cut = new THREE.Plane(new THREE.Vector3(0, 1, 0), 10);     // keeps y >= scanY (shell above the laser)
+  const below = new THREE.Plane(new THREE.Vector3(0, -1, 0), 10);  // keeps y <= scanY (outlines in the revealed part)
+  const xrayMat = new THREE.LineBasicMaterial({ color: 0xd0263f, transparent: true, opacity: 0, depthWrite: false, toneMapped: false, clippingPlanes: [below] });
+  for (const pt of parts) {
+    const meshes = []; pt.o.traverse((m) => { if (m.isMesh) meshes.push(m); });
+    for (const m of meshes) {
+      if (SHELL.has(pt.name)) { m.material = m.material.clone(); m.material.clippingPlanes = [cut]; m.material.side = THREE.DoubleSide; }
+      else { const e = new THREE.LineSegments(new THREE.EdgesGeometry(m.geometry, 28), xrayMat); e.renderOrder = 3; m.add(e); inner.add(m.material); }
+    }
+  }
+  for (const m of inner) { m.userData.em0 = m.emissive.clone(); m.userData.ei0 = m.emissiveIntensity; m.userData.c0 = m.color.clone(); }
+
   // post-processing bloom
   const composer = new EffectComposer(renderer);
   composer.addPass(new RenderPass(scene, camera));
   const bloom = new UnrealBloomPass(new THREE.Vector2(1, 1), .32, .5, .9); composer.addPass(bloom);
+  const PHONE = innerWidth < 860 || matchMedia('(pointer: coarse)').matches;
+  const BLOOM_RES = PHONE ? .5 : 1;   // glow is a soft blur: half resolution on phones looks identical, costs ~4x less
 
   composer.addPass(new OutputPass());
 
@@ -120,7 +154,7 @@ export async function start(stage, onProgress = () => {}) {
   const measure = () => { const pt = pin.getBoundingClientRect().top; for (const k in T) { const el = layers[k], vis = el.style.visibility; el.style.visibility = 'hidden'; T[k] = el.getBoundingClientRect().top - pt - (parseFloat(el.style.translate?.split(' ')[1]) || 0); el.style.visibility = vis; } };
   const resize = () => {
     W = pin.clientWidth; H = pin.clientHeight; mobile = W < 860; measure();
-    renderer.setSize(W, H, false); composer.setSize(W, H); bloom.setSize(W, H);
+    renderer.setSize(W, H, false); composer.setSize(W, H); bloom.setSize(W * BLOOM_RES, H * BLOOM_RES);
     stTop = stage.offsetTop; stH = stage.offsetHeight; sizes.clear();
     camera.aspect = W / H; camera.fov = mobile ? 40 : 30; camera.updateProjectionMatrix();
   };
@@ -165,11 +199,12 @@ export async function start(stage, onProgress = () => {}) {
 
     // washer placement: right of copy on desktop, above copy on mobile
     // keep the washer at a fixed share of the visible width, so it clears the copy on every screen size
-    const distNow = lerp(mobile ? (W < 440 ? 13.4 : 12.4) : 6.6, mobile ? 11.6 : 9.4, exE);
+    const distNow = lerp(mobile ? (W < 440 ? 13.4 : 12.4) : 6.6, mobile ? 11.6 : 10.4, exE);
     const halfW = distNow * Math.tan(camera.fov * Math.PI / 360) * camera.aspect;
-    const sideX = mobile ? 0 : halfW * (lerp(.44, .36, smooth(.1, .3, sp)) + smooth(.7, .88, sp) * .06);
+    const sideX = mobile ? .5 * smooth(.1, .3, sp) * (1 - smooth(.7, .88, sp)) : halfW * (lerp(.44, .5, smooth(.1, .3, sp)) - smooth(.7, .88, sp) * .06);
     washer.position.set(lerp(mobile ? 0 : halfW * 1.3, sideX, 1 - Math.pow(1 - intro, 3)), 0, 0);
-    const baseRot = lerp(-.55, -.32, smooth(.08, .3, sp)) + smooth(.42, .66, sp) * .22 - fin * .42 + (1 - intro) * -1.4;
+    // 3/4 view → turns to a side angle while opening so the layers read as a stack → back towards the front when fixed
+    const baseRot = -.55 - .38 * smooth(.12, .4, sp) - .06 * smooth(.4, .66, sp) + .46 * smooth(.66, .82, sp) + .25 * fin + (1 - intro) * -1.4;
     const k = 1 - Math.pow(.05, dt);
     washer.rotation.y = lerp(washer.rotation.y, baseRot + mx * (.22 - exE * .14) + Math.sin(t * .4) * .03, k);
     washer.rotation.x = lerp(washer.rotation.x, .06 + my * .06, k);
@@ -183,7 +218,7 @@ export async function start(stage, onProgress = () => {}) {
       const ndc = 1 - 2 * (HDR + 6 + avail / 2) / H, ly = -ndc * d * tanH + exE * .25;
       camera.position.set(0, ly + .45, d); camera.lookAt(0, ly, 0);
     } else {
-      const dist = lerp(6.6, 9.4, exE);
+      const dist = lerp(6.6, 10.4, exE);
       camera.position.set(0, lerp(.55, 1.2, exE), dist);
       camera.lookAt(0, lerp(0, .2, exE), 0);
     }
@@ -191,17 +226,32 @@ export async function start(stage, onProgress = () => {}) {
     // parts
     spin += dt * (1.2 + exE * 2.5);
     for (const pt of parts) {
-      const e = clamp((exE - pt.delay) / (1 - pt.delay));
-      pt.o.position.copy(pt.base).addScaledVector(pt.dir, (1 - Math.pow(1 - e, 3)) * (mobile ? .72 : 1));
+      const e = smooth(pt.t0, pt.t1, ex);   // staged: each part has its own window, eased
+      pt.o.position.copy(pt.base).addScaledVector(pt.dir, e * (mobile ? .72 : 1));
       if (pt.name === 'drum' || pt.name === 'pulley') { qSpin.setFromAxisAngle(zAxis, spin); pt.o.quaternion.copy(qSpin).multiply(pt.q0); }
     }
 
     // scanner: sweeps in hero phase, flashes while reassembling
     const scanA = (1 - out) * intro + smooth(.72, .8, sp) * (1 - smooth(.86, .92, sp));
-    scanner.visible = scanA > .01;
-    scanner.position.set(washer.position.x, washer.position.y + Math.sin(t * 1.4) * .78, 0);
+    // X-ray cycle: laser rises cutting the shell away (2.4s) → holds in full X-ray (0.9s) → falls rebuilding it (2.4s) → rests (1s)
+    const CYC = 6.7, tc = t % CYC;
+    const lv = tc < 2.4 ? smooth(0, 2.4, tc) : tc < 3.3 ? 1 : tc < 5.7 ? 1 - smooth(3.3, 5.7, tc) : 0;
+    const on = scanA * (1 - smooth(0, .03, exE));                  // only while the machine is assembled
+    const yBot = washer.position.y - .86, yTop = washer.position.y + .92;
+    const scanY = lerp(yBot, lerp(yBot, yTop, lv), on);
+    cut.constant = -scanY; below.constant = scanY;
+    xrayMat.opacity = on * .9 * smooth(0, .04, lv);
+    const lineOn = on * smooth(0, .03, lv) * (1 - smooth(.95, 1, lv));
+    scanner.visible = lineOn > .01;
+    scanner.position.set(washer.position.x, scanY, 0);
     scanner.rotation.y = washer.rotation.y;
-    beam.material.opacity = scanA * .7; beamRing.material.opacity = scanA * .55;
+    lineMat.opacity = lineOn; sleeveMat.opacity = lineOn * .8;
+    // holographic tint on the exposed internals
+    const xr = on * smooth(0, .25, lv);
+    if (Math.abs(xr - (xrayMat.userData.xr ?? -1)) > .002) {
+      xrayMat.userData.xr = xr;
+      for (const m of inner) { if (m.name === 'Burgundy' || m.name === 'Gold') continue; m.emissive.copy(m.userData.em0).lerp(XR_TINT, xr); m.emissiveIntensity = lerp(m.userData.ei0 || 0, .7, xr); m.color.copy(m.userData.c0).multiplyScalar(1 - .82 * xr); }
+    }
     rim.position.x = washer.position.x + 2.6 * Math.cos(t * .45); rim.position.z = -2 + .8 * Math.sin(t * .45);
     // light sweep across the steel every few seconds
     const sw = (t % 6) / 6; sweep.intensity = 60 * Math.sin(Math.PI * clamp(sw * 2.2)) ** 2;

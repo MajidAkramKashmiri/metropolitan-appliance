@@ -100,7 +100,9 @@ if (G) {
   ScrollTrigger.batch(cards, {
     start: 'top 88%', once: true,
     onEnter: (b) => {
-      gsap.fromTo(b, { opacity: 0, y: 70, rotateX: -35, transformOrigin: '50% 0%' }, { opacity: 1, y: 0, rotateX: 0, duration: 1.1, ease: 'expo.out', stagger: .07, clearProps: 'transform' });
+      const phone = innerWidth < 561;   // phones: light fade-slide (cards sit in a swipe row), desktop: 3D flip
+      gsap.fromTo(b, phone ? { opacity: 0, x: 40 } : { opacity: 0, y: 70, rotateX: -35, transformOrigin: '50% 0%' },
+        { opacity: 1, x: 0, y: 0, rotateX: 0, duration: phone ? .8 : 1.1, ease: 'expo.out', stagger: .07, clearProps: 'transform' });
       gsap.to(b.flatMap((c) => [...c.querySelectorAll('.svc-ic svg *')]), { strokeDashoffset: 0, duration: 1.4, ease: 'power2.inOut', stagger: .02, delay: .25 });
     },
   });
@@ -144,7 +146,6 @@ document.querySelectorAll('video[data-lazy-video]').forEach((v) => { v.removeAtt
 // 3D stage (WebGL) with a rendered-video fallback
 const stage = document.querySelector('[data-stage]');
 if (stage) {
-  const gl = (() => { try { const c = document.createElement('canvas'); return !!(c.getContext('webgl2') || c.getContext('webgl')); } catch { return false; } })();
   const fallback = (err) => {
     if (err) console.warn('3D stage fallback:', err);
     stage.classList.add('no3d');
@@ -161,8 +162,7 @@ if (stage) {
   };
   if (loader) { doc.classList.add('loading'); window.__lenis?.stop(); scrollTo(0, 0); }
   const safety = setTimeout(() => reveal(), 15000);   // never trap the visitor if something hangs
-  if (!gl) { fallback(); clearTimeout(safety); reveal(); }
-  else import('./stage.js').then((m) => m.start(stage, progress)).then((go) => { clearTimeout(safety); reveal(go); })
+  import(`./stage.js${new URL(import.meta.url).search}`).then((m) => m.start(stage, progress)).then((go) => { clearTimeout(safety); reveal(go); })
     .catch((e) => { fallback(e); clearTimeout(safety); reveal(); });
 }
 
