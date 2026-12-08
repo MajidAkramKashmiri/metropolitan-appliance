@@ -25,7 +25,7 @@ const clamp = (v, a = 0, b = 1) => Math.min(b, Math.max(a, v));
 const smooth = (a, b, v) => { const t = clamp((v - a) / (b - a)); return t * t * (3 - 2 * t); };
 const lerp = (a, b, t) => a + (b - a) * t;
 
-export async function start(stage) {
+export async function start(stage, onProgress = () => {}) {
   const canvas = stage.querySelector('[data-washer]');
   const pin = stage.querySelector('.stage-pin');
   const layers = { hero: stage.querySelector('[data-phase=hero]'), explain: stage.querySelector('[data-phase=explain]'), done: stage.querySelector('[data-phase=done]') };
@@ -34,8 +34,7 @@ export async function start(stage) {
   const bar = stage.querySelector('[data-bar]');
 
   const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance' });
-  const small = innerWidth < 860;
-  renderer.setPixelRatio(Math.min(devicePixelRatio, small ? 1.5 : 1.75));
+  renderer.setPixelRatio(Math.min(devicePixelRatio, 2));   // full quality on every device (2x is the visible limit)
   renderer.toneMapping = THREE.ACESFilmicToneMapping; renderer.toneMappingExposure = 1.0;
   renderer.outputColorSpace = THREE.SRGBColorSpace;
 
@@ -59,8 +58,8 @@ export async function start(stage) {
     g.fillStyle = gr; g.fillRect(0, 0, 256, 256); const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; return t;
   };
   const FLOOR = -.84;
-  if (!small) {   // glossy workshop floor (mirror, dimmed)
-    const mirror = new Reflector(new THREE.PlaneGeometry(30, 30), { textureWidth: innerWidth * .5, textureHeight: innerHeight * .5, color: 0x55585e });
+  {   // glossy workshop floor (mirror, dimmed)
+    const mirror = new Reflector(new THREE.PlaneGeometry(30, 30), { textureWidth: Math.min(innerWidth, 1600) * .75, textureHeight: Math.min(innerHeight, 1000) * .75, color: 0x55585e });
     mirror.rotation.x = -Math.PI / 2; mirror.position.y = FLOOR - .004; scene.add(mirror);
     const dim = new THREE.Mesh(new THREE.PlaneGeometry(30, 30), new THREE.MeshBasicMaterial({ color: 0x0e0f11, transparent: true, opacity: .93, depthWrite: false }));
     dim.rotation.x = -Math.PI / 2; dim.position.y = FLOOR - .003; scene.add(dim);
@@ -73,7 +72,7 @@ export async function start(stage) {
   grid.material.transparent = true; grid.material.opacity = .55; scene.add(grid);
 
   // drifting glow dust
-  const DUST = small ? 90 : 220, dpos = new Float32Array(DUST * 3), dspd = new Float32Array(DUST);
+  const DUST = 220, dpos = new Float32Array(DUST * 3), dspd = new Float32Array(DUST);
   for (let i = 0; i < DUST; i++) { dpos[i * 3] = (Math.random() - .5) * 6; dpos[i * 3 + 1] = Math.random() * 3.6 - .9; dpos[i * 3 + 2] = (Math.random() - .5) * 4; dspd[i] = .05 + Math.random() * .14; }
   const dgeo = new THREE.BufferGeometry(); dgeo.setAttribute('position', new THREE.BufferAttribute(dpos, 3));
   const dust = new THREE.Points(dgeo, new THREE.PointsMaterial({ size: .035, map: radial('rgba(255,120,135,1)', 'rgba(255,120,135,0)'), transparent: true, opacity: .75, depthWrite: false, blending: THREE.AdditiveBlending, sizeAttenuation: true }));
@@ -87,7 +86,7 @@ export async function start(stage) {
   const scanner = new THREE.Group(); beam.position.z = .64; scanner.add(beam, beamRing); scene.add(scanner);
 
   // washer
-  const gltf = await new GLTFLoader().loadAsync(new URL('../models/washer.glb', import.meta.url).href);
+  const gltf = await new GLTFLoader().loadAsync(new URL('../models/washer.glb', import.meta.url).href, (e) => { if (e.total) onProgress(.9 * e.loaded / e.total); });
   const washer = new THREE.Group(); washer.add(gltf.scene); scene.add(washer);
   const parts = [];
   gltf.scene.traverse((o) => {
@@ -112,14 +111,17 @@ export async function start(stage) {
   const composer = new EffectComposer(renderer);
   composer.addPass(new RenderPass(scene, camera));
   const bloom = new UnrealBloomPass(new THREE.Vector2(1, 1), .32, .5, .9); composer.addPass(bloom);
+
   composer.addPass(new OutputPass());
 
-  let W = 1, H = 1, mobile = false;
+  let W = 1, H = 1, mobile = false, stTop = 0, stH = 1;
+  const sizes = new Map();   // label sizes, measured once per resize (no per-frame layout reads)
   const T = { hero: 0, explain: 0, done: 0 }, HDR = 70;   // phone: top edge (px) of each text block
   const measure = () => { const pt = pin.getBoundingClientRect().top; for (const k in T) { const el = layers[k], vis = el.style.visibility; el.style.visibility = 'hidden'; T[k] = el.getBoundingClientRect().top - pt - (parseFloat(el.style.translate?.split(' ')[1]) || 0); el.style.visibility = vis; } };
   const resize = () => {
     W = pin.clientWidth; H = pin.clientHeight; mobile = W < 860; measure();
     renderer.setSize(W, H, false); composer.setSize(W, H); bloom.setSize(W, H);
+    stTop = stage.offsetTop; stH = stage.offsetHeight; sizes.clear();
     camera.aspect = W / H; camera.fov = mobile ? 40 : 30; camera.updateProjectionMatrix();
   };
   new ResizeObserver(resize).observe(pin); resize();
@@ -133,15 +135,18 @@ export async function start(stage) {
   const clock = new THREE.Clock();
   const qSpin = new THREE.Quaternion(), zAxis = new THREE.Vector3(0, 0, 1), v = new THREE.Vector3();
   let sp = 0, spin = 0, intro = 0;
-  const setLayer = (el, o, y = 0) => { el.style.opacity = o; el.style.visibility = o < .01 ? 'hidden' : 'visible'; el.style.translate = `0 ${y}px`; };
+  const setLayer = (el, o, y = 0) => {   // write styles only when they change
+    const k = `${o.toFixed(3)}|${y.toFixed(1)}`; if (el._k === k) return; el._k = k;
+    el.style.opacity = o; el.style.visibility = o < .01 ? 'hidden' : 'visible'; el.style.translate = `0 ${y.toFixed(1)}px`;
+  };
 
-  (function loop() {
+  let started = false;
+  function loop() {
     requestAnimationFrame(loop);
     if (!visible || document.hidden) return;
     const dt = Math.min(clock.getDelta(), .05), t = clock.elapsedTime;
     intro = Math.min(1, intro + dt / 1.6);
-    const r = stage.getBoundingClientRect();
-    const p = clamp(-r.top / (r.height - innerHeight));
+    const p = clamp((scrollY - stTop) / (stH - innerHeight));
     sp = lerp(sp, p, 1 - Math.pow(.02, dt));   // soft inertia: catches up in ~0.3s, never jumps
 
     // phases
@@ -215,9 +220,11 @@ export async function start(stage) {
     // place labels at their parts, then push apart any that overlap on the same side
     const placed = [];
     for (const el of labels) {
-      const pt = byName[el.dataset.part]; if (!pt || el.offsetWidth === 0) continue;
+      const pt = byName[el.dataset.part]; if (!pt) continue;
+      if (la < .001) { if (el._vis !== 0) { el.style.opacity = 0; el._vis = 0; } continue; }
+      let sz = sizes.get(el); if (!sz) { sz = [el.offsetWidth, el.offsetHeight]; sizes.set(el, sz); } if (!sz[0]) continue;
       v.copy(pt.centre).add(pt.o.position).applyMatrix4(gltf.scene.matrixWorld).project(camera);
-      const left = v.x < cx, w = el.offsetWidth, h = el.offsetHeight;
+      const left = v.x < cx, w = sz[0], h = sz[1];
       const x = (v.x * .5 + .5) * W, y = (-v.y * .5 + .5) * H;
       placed.push({ el, left, w, h, x: Math.min(W - w - 6, Math.max(6, left ? x - w + 5 : x - 5)), y: y - h / 2, y0: y - h / 2 });
     }
@@ -228,9 +235,16 @@ export async function start(stage) {
     for (const q of placed) {
       q.el.classList.toggle('left', q.left);
       q.el.style.setProperty('--dy', `${(q.y0 - q.y).toFixed(1)}px`);
-      q.el.style.transform = `translate(${q.x}px, ${q.y}px)`;
-      q.el.style.opacity = la;
+      q.el.style.transform = `translate3d(${q.x.toFixed(1)}px, ${q.y.toFixed(1)}px, 0)`;
+      q.el.style.opacity = la; q.el._vis = 1;
     }
     composer.render();
-  })();
+  }
+
+  // warm up: compile every shader and render a few frames before revealing, so nothing pops or stutters
+  onProgress(.93);
+  await renderer.compileAsync(scene, camera);
+  for (let i = 0; i < 3; i++) { composer.render(); await new Promise(requestAnimationFrame); }
+  onProgress(1);
+  return () => { clock.getDelta(); intro = 0; started = true; loop(); };
 }

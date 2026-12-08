@@ -459,3 +459,19 @@ p { margin: 0 0 1em; }
 @media (max-width: 560px) { .dial-in span { font-size: .56rem; letter-spacing: .08em; } }
 @media (min-width: 861px) and (max-width: 1280px) { .stage-layer > * { max-width: 440px; } .stage-hero .trust { gap: 8px 18px; } }
 @media (max-width: 860px) { .stage-hero .row { display: none; } .stage-hero .lead { margin-bottom: 0; } }
+
+/* loader: shown until the 3D scene is fully loaded and warmed up */
+.loader { position: fixed; inset: 0; z-index: 200; display: grid; place-content: center; justify-items: center; gap: 18px; background: radial-gradient(circle at 50% 45%, #17181c, #0B0C0E 60%); transition: opacity .9s var(--ease), visibility .9s; }
+.loader.done { opacity: 0; visibility: hidden; }
+.no-js .loader { display: none; }
+.ld-in { position: relative; width: 120px; height: 120px; display: grid; place-items: center; }
+.ld-ring { position: absolute; inset: 0; transform: rotate(-90deg); }
+.ld-ring circle { fill: none; stroke-width: 2.5; }
+.ld-ring .trk { stroke: #23262B; }
+.ld-ring .bar { stroke: #C43B50; stroke-linecap: round; stroke-dasharray: 100; stroke-dashoffset: 100; transition: stroke-dashoffset .35s var(--ease); filter: drop-shadow(0 0 6px rgba(196, 59, 80, .8)); }
+.ld-badge { width: 62px; height: 62px; animation: float 2.4s ease-in-out infinite; }
+.ld-txt { margin: 0; font-stretch: 125%; font-weight: 700; letter-spacing: .3em; font-size: .75rem; color: var(--steel); }
+html.loading, html.loading body { overflow: hidden; }
+/* labels over the moving 3D: solid backing instead of live blur (identical look, no per-frame blur cost) */
+.lbl div { backdrop-filter: none; background: rgba(14, 15, 17, .9); }
+.stage-canvas { transform: translateZ(0); }

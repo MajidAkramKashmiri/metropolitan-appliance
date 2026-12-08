@@ -73,8 +73,10 @@ if (G) {
     // move the steel/burgundy text styles from wrappers onto each word (gradient text can't span moving children)
     sp.words.forEach((w) => { const p = w.parentElement.closest('.steel, .burg'); if (p) w.classList.add(p.classList.contains('burg') ? 'burg' : 'steel'); });
     [h, ...h.querySelectorAll('.steel, .burg')].forEach((el) => { if (!el.classList.contains('w')) el.classList.remove('steel', 'burg'); });
-    gsap.from(sp.words, { yPercent: 110, opacity: 0, rotate: 4, duration: 1, ease: 'expo.out', stagger: .05,
-      scrollTrigger: h.closest('[data-stage]') ? undefined : { trigger: h, start: 'top 85%' }, delay: h.closest('[data-stage]') ? .3 : 0 });
+    const inStage = !!h.closest('[data-stage]');
+    const tw = gsap.from(sp.words, { yPercent: 110, opacity: 0, rotate: 4, duration: 1, ease: 'expo.out', stagger: .05, paused: inStage,
+      scrollTrigger: inStage ? undefined : { trigger: h, start: 'top 85%' } });
+    if (inStage) (window.__onReveal ||= []).push(() => tw.delay(.35).play());
     // cycling last word (hero): right. → fast. → honest.
     const words = h.dataset.cycle?.split('|'), cw = h.querySelector('.w.burg');
     if (words && cw) {
@@ -148,7 +150,20 @@ if (stage) {
     stage.classList.add('no3d');
     const v = stage.querySelector('.stage-fallback video'); v.preload = 'auto'; v.load(); if (!reduce) v.play().catch(() => {});
   };
-  if (!gl) fallback(); else import('./stage.js').then((m) => m.start(stage)).catch(fallback);
+  const loader = document.querySelector('[data-loader]');
+  const bar = loader?.querySelector('[data-ld-bar]'), pct = loader?.querySelector('[data-ld-pct]');
+  let shown = 0;
+  const progress = (p) => { const v = Math.round(p * 100); if (v > shown) { shown = v; if (bar) bar.style.strokeDashoffset = 100 - v; if (pct) pct.textContent = v; } };
+  const reveal = (go) => {
+    if (!loader) { go?.(); (window.__onReveal || []).forEach((f) => f()); return; }
+    progress(1);
+    setTimeout(() => { loader.classList.add('done'); doc.classList.remove('loading'); window.__lenis?.start(); go?.(); (window.__onReveal || []).forEach((f) => f()); }, 250);
+  };
+  if (loader) { doc.classList.add('loading'); window.__lenis?.stop(); scrollTo(0, 0); }
+  const safety = setTimeout(() => reveal(), 15000);   // never trap the visitor if something hangs
+  if (!gl) { fallback(); clearTimeout(safety); reveal(); }
+  else import('./stage.js').then((m) => m.start(stage, progress)).then((go) => { clearTimeout(safety); reveal(go); })
+    .catch((e) => { fallback(e); clearTimeout(safety); reveal(); });
 }
 
 // request form → prefilled text message (no data stored on the site)
