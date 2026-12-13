@@ -189,3 +189,31 @@ if (form) {
     location.href = `sms:+12018518737${sep}body=${encodeURIComponent(body)}`;
   });
 }
+
+// chat assistant: loaded on first open so it never competes with the 3D stage
+const peek = document.querySelector('[data-chat-peek]');
+const phone = matchMedia('(max-width: 860px)');
+const fab = document.querySelector('[data-chat-fab]');
+const seen = () => {
+  try { sessionStorage.setItem('chatPeek', '1'); } catch {}
+  doc.classList.add('chat-seen');
+  if (peek?.classList.contains('on')) { peek.classList.remove('on'); setTimeout(() => { peek.hidden = true; }, 500); }
+};
+document.querySelectorAll('[data-chat-open]').forEach((b) => b.addEventListener('click', () => {
+  seen();
+  import(`./chat.js${new URL(import.meta.url).search}`).then((m) => m.open(b.closest('[data-chat-peek]') ? fab : b))
+    .catch((e) => { console.warn('chat:', e); location.href = document.querySelector('.callbar a[href*="contact"]').href; });
+}));
+// greeting bubble: once per visit, after the page (and the 3D loader) is ready; on phones it hides itself after a few seconds
+let peeked = false; try { peeked = !!sessionStorage.getItem('chatPeek'); } catch {}
+if (peeked) doc.classList.add('chat-seen');
+else if (peek) {
+  const show = () => setTimeout(() => {
+    if (doc.classList.contains('chat-seen')) return;
+    peek.hidden = false; window.__bot?.place(); requestAnimationFrame(() => peek.classList.add('on'));
+    setTimeout(() => { peek.classList.add('typed'); window.__bot?.place(); }, reduce ? 0 : 1400);
+    if (phone.matches) setTimeout(seen, 8000);
+  }, 2200);
+  doc.classList.contains('loading') ? (window.__onReveal ||= []).push(show) : show();
+  peek.querySelector('[data-peek-x]').addEventListener('click', seen);
+}
